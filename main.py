@@ -18,16 +18,27 @@ CREATE TABLE IF NOT EXISTS incidents (
 )
 """
 
+CREATE_NOTES_TABLE = """
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    incident_id INTEGER NOT NULL REFERENCES incidents(id),
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+)
+"""
+
 
 def get_connection():
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
 
 def init_db():
     with get_connection() as connection:
         connection.execute(CREATE_TABLE)
+        connection.execute(CREATE_NOTES_TABLE)
 
 
 def now():
@@ -60,7 +71,31 @@ def update_status(incident_id, status):
             "UPDATE incidents SET status = ?, updated_at = ? WHERE id = ?",
             (status, now(), incident_id),
         )
-        return cursor.rowcount
+    if cursor.rowcount > 0:
+        add_note(incident_id, f"Status changed to {status}")
+    return cursor.rowcount
+
+
+def get_incident(incident_id):
+    with get_connection() as connection:
+        return connection.execute(
+            "SELECT * FROM incidents WHERE id = ?", (incident_id,)
+        ).fetchone()
+
+
+def add_note(incident_id, text):
+    with get_connection() as connection:
+        connection.execute(
+            "INSERT INTO notes (incident_id, text, created_at) VALUES (?, ?, ?)",
+            (incident_id, text, now()),
+        )
+
+
+def list_notes(incident_id):
+    with get_connection() as connection:
+        return connection.execute(
+            "SELECT * FROM notes WHERE incident_id = ? ORDER BY id", (incident_id,)
+        ).fetchall()
 
 
 def ask_choice(prompt, options):
@@ -112,6 +147,38 @@ def menu_change_status():
         print(f"Incident #{incident_id} is now {status}.")
 
 
+def menu_add_note():
+    incident_id = ask_id()
+    if get_incident(incident_id) is None:
+        print(f"Incident #{incident_id} does not exist.")
+        return
+    text = input("Note: ").strip()
+    if not text:
+        print("The note cannot be empty.")
+        return
+    add_note(incident_id, text)
+    print(f"Note added to incident #{incident_id}.")
+
+
+def menu_show_details():
+    incident_id = ask_id()
+    incident = get_incident(incident_id)
+    if incident is None:
+        print(f"Incident #{incident_id} does not exist.")
+        return
+    print(f"\nIncident #{incident['id']}: {incident['title']}")
+    print(f"  Severity:    {incident['severity']}")
+    print(f"  Status:      {incident['status']}")
+    print(f"  Source IP:   {incident['source_ip'] or '-'}")
+    print(f"  Description: {incident['description'] or '-'}")
+    print(f"  Created:     {incident['created_at']}")
+    print(f"  Updated:     {incident['updated_at']}")
+    notes = list_notes(incident_id)
+    print(f"  Notes ({len(notes)}):")
+    for note in notes:
+        print(f"    [{note['created_at']}] {note['text']}")
+
+
 init_db()
 
 while True:
@@ -119,9 +186,11 @@ while True:
     print("2. List active incidents")
     print("3. List all incidents")
     print("4. Change incident status")
-    print("5. Exit")
+    print("5. Add note to incident")
+    print("6. Show incident details")
+    print("7. Exit")
     option = input("Choose an option: ").strip()
-
+    
     if option == "1":
         menu_create()
     elif option == "2":
@@ -131,6 +200,10 @@ while True:
     elif option == "4":
         menu_change_status()
     elif option == "5":
+        menu_add_note()
+    elif option == "6":
+        menu_show_details()
+    elif option == "7":
         print("Goodbye!")
         break
     else:
