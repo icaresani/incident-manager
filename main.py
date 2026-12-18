@@ -57,10 +57,14 @@ def create_incident(title, description, severity, source_ip):
 
 
 def list_incidents(only_active=False):
-    query = "SELECT * FROM incidents"
+    query = """
+        SELECT incidents.*, COUNT(notes.id) AS note_count
+        FROM incidents
+        LEFT JOIN notes ON notes.incident_id = incidents.id
+    """
     if only_active:
-        query += " WHERE status != 'closed'"
-    query += " ORDER BY id"
+        query += " WHERE incidents.status != 'closed'"
+    query += " GROUP BY incidents.id ORDER BY incidents.id"
     with get_connection() as connection:
         return connection.execute(query).fetchall()
 
@@ -74,6 +78,19 @@ def update_status(incident_id, status):
     if cursor.rowcount > 0:
         add_note(incident_id, f"Status changed to {status}")
     return cursor.rowcount
+
+
+def update_title(incident_id, new_title):
+    incident = get_incident(incident_id)
+    if incident is None:
+        return False
+    with get_connection() as connection:
+        connection.execute(
+            "UPDATE incidents SET title = ?, updated_at = ? WHERE id = ?",
+            (new_title, now(), incident_id),
+        )
+    add_note(incident_id, f"Title changed from '{incident['title']}' to '{new_title}'")
+    return True
 
 
 def get_incident(incident_id):
@@ -122,7 +139,7 @@ def show_incidents(incidents):
     for incident in incidents:
         print(
             f"#{incident['id']} [{incident['severity']}] {incident['status']} - "
-            f"{incident['title']} (created {incident['created_at']})"
+            f"{incident['title']} ({incident['note_count']} notes)"
         )
 
 
@@ -179,6 +196,18 @@ def menu_show_details():
         print(f"    [{note['created_at']}] {note['text']}")
 
 
+def menu_edit_title():
+    incident_id = ask_id()
+    new_title = input("New title: ").strip()
+    if not new_title:
+        print("The title cannot be empty.")
+        return
+    if update_title(incident_id, new_title):
+        print(f"Incident #{incident_id} updated.")
+    else:
+        print(f"Incident #{incident_id} does not exist.")
+
+
 init_db()
 
 while True:
@@ -188,7 +217,8 @@ while True:
     print("4. Change incident status")
     print("5. Add note to incident")
     print("6. Show incident details")
-    print("7. Exit")
+    print("7. Edit incident title")
+    print("8. Exit")
     option = input("Choose an option: ").strip()
     
     if option == "1":
@@ -204,6 +234,8 @@ while True:
     elif option == "6":
         menu_show_details()
     elif option == "7":
+        menu_edit_title()
+    elif option == "8":
         print("Goodbye!")
         break
     else:
